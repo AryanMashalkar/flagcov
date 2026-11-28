@@ -23,6 +23,12 @@ PATTERNS = [
     re.compile(r"\b(?:is_?feature_?enabled|has_?feature|get_?feature_?value|get_?flag)\s*\(\s*" + _KEY, re.I),
     re.compile(r"\bflagsmith\.(?:getValue|hasFeature)\s*\(\s*" + _KEY),
 ]
+# Tests that force a state: flag_override("checkout_flow", ...) / flagOverride(OpenFeature, { checkout_flow: ... }).
+# Used only to decide which flags a change touches; a flag read only by tests is still stale.
+OVERRIDES = [
+    re.compile(r"\bflag_override\s*\(\s*" + _KEY),
+    re.compile(r"\bflagOverride\s*\([^,()]*,\s*\{\s*(?P<q>[\"']?)(?P<key>[A-Za-z0-9_.:\-]{1,100})(?P=q)\s*:"),
+]
 # React: useFlags(["a", "b"])
 USE_FLAGS = re.compile(r"\buseFlags\s*\(\s*\[(?P<body>[^\]]*)\]")
 STRING = re.compile(r"""["'`]([A-Za-z0-9_.:\-]{2,100})["'`]""")
@@ -79,15 +85,19 @@ def changed_flags(base: str, cwd: str | os.PathLike[str] | None = None) -> set[s
     def git(*args: str) -> str:
         return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=True).stdout
 
+    def touched(text: str, python: bool = False) -> set[str]:
+        clean = strip_comments(text, python)
+        return {k for k, _ in scan_text(text, python)} | {m.group("key") for p in OVERRIDES for m in p.finditer(clean)}
+
     keys: set[str] = set()
     for line in git("diff", "--unified=0", f"{base}...HEAD").splitlines():
         if line[:1] in "+-" and not line.startswith(("+++", "---")):
-            keys.update(k for k, _ in scan_text(line[1:]))
+            keys |= touched(line[1:])
     top = Path(git("rev-parse", "--show-toplevel").strip())
     for name in git("diff", "--name-only", f"{base}...HEAD").splitlines():
         path = top / name
         if path.is_file() and path.suffix in EXTENSIONS:
-            keys.update(k for k, _ in scan_text(path.read_text(encoding="utf-8", errors="ignore"), python=path.suffix == ".py"))
+            keys |= touched(path.read_text(encoding="utf-8", errors="ignore"), python=path.suffix == ".py")
     return keys
 
 
