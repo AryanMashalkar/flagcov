@@ -76,6 +76,16 @@ def admin_auth(token: str | None = None, api_key: str | None = None) -> str:
     raise EnvironmentError_("Measuring segment sizes needs Admin API access: --admin-api-key (or FLAGSMITH_ADMIN_API_KEY) or --admin-token.")
 
 
+def _trait_value(trait: dict[str, Any]) -> Any:
+    """Core API traits carry typed columns (string_value, integer_value, ...); edge/SDK shapes use trait_value."""
+    if "trait_value" in trait:
+        return trait["trait_value"]
+    kind = {"unicode": "string_value", "int": "integer_value", "bool": "boolean_value", "float": "float_value"}.get(trait.get("value_type", ""))
+    if kind:
+        return trait.get(kind)
+    return next((trait[k] for k in ("string_value", "integer_value", "boolean_value", "float_value") if trait.get(k) is not None), None)
+
+
 def fetch_identities(api_url: str, environment_key: str, auth: str, limit: int = 5000) -> list[dict[str, Any]]:
     """Identities + traits for one environment (self-hosted / core identities API)."""
     base = api_url.rstrip("/") + f"/environments/{environment_key}/identities/"
@@ -87,7 +97,7 @@ def fetch_identities(api_url: str, environment_key: str, auth: str, limit: int =
         for ident in results:
             traits = _get(f"{base}{ident['id']}/traits/", auth)
             traits = traits.get("results", traits) if isinstance(traits, dict) else traits
-            out.append({"identifier": ident.get("identifier"), "traits": {t["trait_key"]: t.get("trait_value") for t in traits}})
+            out.append({"identifier": ident.get("identifier"), "traits": {t["trait_key"]: _trait_value(t) for t in traits}})
             if len(out) >= limit:
                 break
         url = page.get("next") if isinstance(page, dict) else None

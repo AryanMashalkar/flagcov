@@ -183,7 +183,7 @@ FlagCov is built on Flagsmith. Take Flagsmith away and there's nothing to measur
 
 ## Proof it works
 
-- **97 Python tests + 5 JavaScript tests**, run on Python 3.10–3.13 on Linux, plus Windows and macOS, and Node 22 ([CI](.github/workflows/ci.yml)). CI also runs the JS example and one merged Python + JS report.
+- **98 Python tests + 5 JavaScript tests**, run on Python 3.10–3.13 on Linux, plus Windows and macOS, and Node 22 ([CI](.github/workflows/ci.yml)). CI also runs the JS example and one merged Python + JS report.
 - **Real self-hosted Flagsmith in CI** ([workflow](.github/workflows/selfhosted-e2e.yml)): boots the official Docker image, seeds it through the REST API, fetches the live document, runs the demo with **this repo's own GitHub Action**, and asserts that the report found the untested 10% variant, the segment, the missing flag and the stale flag. It also creates 50 identities through the SDK API and checks that `flagcov segments` measures the `enterprise` segment at exactly 4% from the live instance.
 - **A real pull request** with FlagCov's comment on it: see [PR #1](https://github.com/AryanMashalkar/flagcov/pull/1), where the comment is posted by CI from a live self-hosted Flagsmith.
 
@@ -242,7 +242,7 @@ examples/demo_shop the demo: a tiny shop with a hidden bug behind a 10% variant
 examples/js_shop   the same shop in JavaScript, tested with Vitest
 examples/selfhosted official Flagsmith docker-compose + REST seeding script
 docs/              demo GIF, video script, GIF generator
-tests/             97 tests (unit, pytester end-to-end, xdist, live HTTP, fake Admin API)
+tests/             98 tests (unit, pytester end-to-end, xdist, live HTTP, fake Admin API)
 ```
 
 ## Contributing

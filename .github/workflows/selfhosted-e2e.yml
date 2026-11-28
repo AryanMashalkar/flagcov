@@ -54,16 +54,6 @@ jobs:
       - name: Measure segment sizes from the identities stored in Flagsmith
         run: |
           set -a; . ./.selfhosted.env; set +a
-          python - <<'PY2'
-          import json, os, urllib.request
-          def get(path):
-              req = urllib.request.Request(os.environ["FLAGSMITH_API_URL"] + path, headers={"Authorization": "Token " + os.environ["FLAGSMITH_ADMIN_TOKEN"]})
-              return json.load(urllib.request.urlopen(req))
-          ids = get(f"environments/{os.environ['FLAGSMITH_CLIENT_KEY']}/identities/?page_size=3")
-          print("identities page:", json.dumps(ids)[:600])
-          first = (ids.get("results") or ids)[0]
-          print("traits:", json.dumps(get(f"environments/{os.environ['FLAGSMITH_CLIENT_KEY']}/identities/{first['id']}/traits/"))[:600])
-          PY2
           flagcov segments --env examples/demo_shop/environment.live.json -o examples/demo_shop/segment-shares.json
           python -c "import json; s = json.load(open('examples/demo_shop/segment-shares.json')); print(s); assert s['identities'] == 50 and s['segments']['enterprise'] == 4.0, s"
 

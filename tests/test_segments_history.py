@@ -94,7 +94,9 @@ def admin_api():
                 body = {"results": [{"id": i, "identifier": f"u{i}"} for i in ids], "next": nxt}
             elif self.path.startswith(base) and self.path.endswith("/traits/"):
                 i = int(self.path[len(base):].split("/")[0])
-                body = [{"trait_key": "plan", "trait_value": "enterprise" if i < 2 else "free"}]
+                # The shape self-hosted Flagsmith really returns: paginated, typed value columns.
+                body = {"count": 1, "next": None, "results": [{"id": i, "trait_key": "plan", "value_type": "unicode", "integer_value": None,
+                        "string_value": "enterprise" if i < 2 else "free", "boolean_value": None, "float_value": None}]}
             else:
                 self.send_response(404)
                 self.end_headers()
@@ -125,6 +127,15 @@ def test_fetch_identities_bad_auth(admin_api):
     url, _ = admin_api
     with pytest.raises(EnvironmentError_, match="HTTP 401"):
         fetch_identities(url, "envkey", "Api-Key bad")
+
+
+def test_trait_value_shapes():
+    from flagcov.segments import _trait_value
+
+    assert _trait_value({"trait_key": "a", "trait_value": 3}) == 3
+    assert _trait_value({"value_type": "int", "integer_value": 7, "string_value": None}) == 7
+    assert _trait_value({"value_type": "bool", "boolean_value": False}) is False
+    assert _trait_value({"float_value": 1.5}) == 1.5
 
 
 def test_admin_auth():
