@@ -1,0 +1,52 @@
+{
+  "name": "flagcov-openfeature",
+  "version": "0.1.0",
+  "description": "FlagCov for JavaScript/TypeScript: record every feature-flag evaluation your tests make (OpenFeature hook), then let FlagCov report which Flagsmith flag states production serves that no test ran.",
+  "license": "MIT",
+  "type": "module",
+  "main": "./src/index.js",
+  "types": "./src/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "default": "./src/index.js"
+    },
+    "./vitest": "./src/vitest.js"
+  },
+  "files": [
+    "src",
+    "README.md"
+  ],
+  "keywords": [
+    "feature-flags",
+    "flagsmith",
+    "openfeature",
+    "coverage",
+    "vitest",
+    "jest",
+    "testing"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/AryanMashalkar/flagcov",
+    "directory": "js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "test": "vitest run"
+  },
+  "peerDependencies": {
+    "@openfeature/server-sdk": ">=1.13"
+  },
+  "peerDependenciesMeta": {
+    "@openfeature/server-sdk": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@openfeature/server-sdk": "^1.23.0",
+    "vitest": "^5.1.2"
+  }
+}

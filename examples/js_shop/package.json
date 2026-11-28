@@ -1,0 +1,11 @@
+{
+  "name": "flagcov-js-shop-example",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "vitest run" },
+  "devDependencies": {
+    "@openfeature/server-sdk": "^1.23.0",
+    "flagcov-openfeature": "file:../../js",
+    "vitest": "^5.1.2"
+  }
+}

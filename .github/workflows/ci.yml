@@ -50,3 +50,40 @@ jobs:
         with:
           name: dist
           path: dist/
+
+  javascript:
+    name: JavaScript hook + JS example
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: flagcov-openfeature tests
+        working-directory: js
+        run: npm ci && npm test
+      - name: Run the JS shop's Vitest suite (records evaluations)
+        working-directory: examples/js_shop
+        run: npm ci && npx vitest run && ls .flagcov
+      - run: python -m pip install -e .
+      - name: Analyze the JS run with FlagCov
+        run: |
+          flagcov report --env examples/demo_shop/environment.json --evaluations examples/js_shop/.flagcov \
+            --scan examples/js_shop/shop.js --format json > js-report.json
+          python - <<'PY'
+          import json
+          r = json.load(open("js-report.json"))
+          states = {(f["flag"], s["label"]): s["covered"] for f in r["flags"] for s in f["states"]}
+          assert states[("checkout_flow", "classic")] and states[("checkout_flow", "one_page")], states
+          assert not states[("checkout_flow", "express")], "express should be untested in the JS shop"
+          assert "recommendation_v2" in r["unknown_flags"], r["unknown_flags"]
+          print("JS report OK:", r["state_coverage"], "% of flag states tested")
+          PY
+      - name: One report for Python + JavaScript tests
+        run: |
+          cd examples/demo_shop
+          python -m pip install -e "../..[flagsmith]" pytest
+          python -m pytest -q --flagcov --flagcov-env environment.json --flagcov-extra-evaluations ../js_shop/.flagcov

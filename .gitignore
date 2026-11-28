@@ -10,3 +10,4 @@ build/
 .selfhosted.env
 environment.live.json
 docs/tools/.voice-cache/
+node_modules/
