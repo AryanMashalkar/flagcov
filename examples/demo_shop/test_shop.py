@@ -27,3 +27,9 @@ def test_small_cart_pays_shipping(flag_override):
 
 def test_homepage_theme():
     assert homepage("user-1")["theme"] == "dark"
+
+
+def test_express_checkout(flag_override):
+    flag_override("checkout_flow", "express")
+    order = checkout(cart_total=650, user_id="user-4", city="mumbai")
+    assert order["steps"] == 1 and order["eta_days"] == 1
