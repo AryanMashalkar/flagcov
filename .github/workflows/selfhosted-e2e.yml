@@ -77,7 +77,7 @@ jobs:
           r = json.load(open(".flagcov/report.json"))
           states = {(f["flag"], s["label"]): s for f in r["flags"] for s in f["states"]}
           # The demo ships without an express test; a PR that adds one must flip this to covered.
-          has_express_test = '"express"' in open("test_shop.py").read()
+          has_express_test = 'flag_override("checkout_flow", "express")' in open("test_shop.py").read()
           assert states[("checkout_flow", "express")]["covered"] is has_express_test, states[("checkout_flow", "express")]
           assert states[("checkout_flow", "express")]["weight"] == 10
           assert states[("checkout_flow", "one_page")]["weight"] == 30
