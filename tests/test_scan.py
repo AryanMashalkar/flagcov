@@ -81,3 +81,27 @@ def test_changed_flags_from_git(tmp_path):
     (tmp_path / "shop.py").write_text('flow = c.get_string_value("checkout_flow", "x")\nSLOTS = 2\n')
     git("commit", "-qam", "change")
     assert changed_flags("main", cwd=tmp_path) == {"checkout_flow"}
+
+
+def test_changed_flags_counts_tests_that_force_a_state(tmp_path):
+    import subprocess
+
+    from flagcov.scan import changed_flags, scan_text
+
+    def git(*a):
+        subprocess.run(["git", *a], cwd=tmp_path, check=True, capture_output=True)
+
+    git("init", "-q", "-b", "main")
+    git("config", "user.email", "t@example.com")
+    git("config", "user.name", "t")
+    (tmp_path / "README.txt").write_text("x\n")
+    git("add", ".")
+    git("commit", "-qm", "base")
+    git("checkout", "-qb", "feature")
+    (tmp_path / "test_shop.py").write_text('def test_express(flag_override):\n    flag_override("checkout_flow", "express")\n')
+    (tmp_path / "shop.test.js").write_text("const restore = flagOverride(OpenFeature, { dark_mode: OFF });\n")
+    git("add", ".")
+    git("commit", "-qm", "tests")
+    assert changed_flags("main", cwd=tmp_path) == {"checkout_flow", "dark_mode"}
+    # ...but a flag only forced in tests is not "read in code", so stale detection is unchanged.
+    assert scan_text('flag_override("checkout_flow", "express")') == []

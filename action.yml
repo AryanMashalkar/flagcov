@@ -153,6 +153,7 @@ runs:
         name: flagcov-report
         path: ${{ inputs.working-directory }}/.flagcov/
         if-no-files-found: ignore
+        include-hidden-files: true  # .flagcov is a dot-folder; upload-artifact v4 skips those by default
 
     - name: Fail on test or threshold failure
       if: steps.pytest.outputs.exit_code != '0'
