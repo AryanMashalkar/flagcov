@@ -23,6 +23,10 @@ def pytest_addoption(parser: pytest.Parser) -> None:
     group.addoption("--flagcov-scan", action="append", default=None, help="Source path to scan for flag keys (repeatable). Finds flags missing from Flagsmith and flags never read.")
     group.addoption("--flagcov-fail-untested", type=float, default=None, help="Fail if any flag sends more than this percent of its production traffic to untested code.")
     group.addoption("--flagcov-fail-under", type=float, default=None, help="Fail if flag state coverage is below this percent.")
+    group.addoption("--flagcov-segment-shares", default=None, help="JSON of segment sizes (from `flagcov segments` or hand-written) to weight segment overrides by real share.")
+    group.addoption("--flagcov-baseline", default=None, help="report.json from the base branch: the report shows what changed.")
+    group.addoption("--flagcov-history", default=None, help="Append this run's summary to a JSON-lines history file.")
+    group.addoption("--flagcov-extra-evaluations", action="append", default=None, help="Extra evaluations (file or dir), e.g. from the JavaScript hook, merged into one report.")
     parser.addini("flagcov_env", "Default environment document for --flagcov", default=None)
     parser.addini("flagcov_scan", "Default source paths to scan for flag keys", type="paths", default=[])
 
@@ -87,10 +91,28 @@ class FlagCovSession:
 
             referenced = do_scan(scan_paths)
 
-        self.report = analyze(doc, recorder.records, referenced)
+        records = list(recorder.records)
+        if opt("flagcov_extra_evaluations"):
+            records += recorder.load_many(opt("flagcov_extra_evaluations"))
+        shares = None
+        if opt("flagcov_segment_shares"):
+            from flagcov.segments import load_shares
+
+            shares = load_shares(opt("flagcov_segment_shares"))
+        self.report = analyze(doc, records, referenced, shares)
+        self.delta = None
+        if opt("flagcov_baseline"):
+            from flagcov.history import compare, load_baseline
+
+            base = load_baseline(opt("flagcov_baseline"))
+            self.delta = compare(self.report, base) if base else None
+        if opt("flagcov_history"):
+            from flagcov.history import append
+
+            append(self.report, opt("flagcov_history"))
         from flagcov import report as render
 
-        render.write_all(self.report, out)
+        render.write_all(self.report, out, self.delta)
 
         failed = []
         if opt("flagcov_fail_untested") is not None and self.report.untested_traffic > opt("flagcov_fail_untested"):
@@ -118,6 +140,10 @@ class FlagCovSession:
             return
         for line in render.terminal(self.report).splitlines():
             tr.write_line(line)
+        delta = getattr(self, "delta", None)
+        if delta:
+            (c0, c1), (u0, u1) = delta["state_coverage"], delta["untested_traffic"]
+            tr.write_line(f"vs baseline: flag states tested {c0:.0f}% -> {c1:.0f}% | untested traffic {u0:.0f}% -> {u1:.0f}%")
         for failure in getattr(self, "failures", []):
             tr.write_line(f"FAIL: {failure}", red=True, bold=True)
 

@@ -11,7 +11,7 @@ from flagcov.analyze import FlagState, Report, _pct
 TICK, CROSS, DASH = "tested", "NOT TESTED", "-"
 
 
-def write_all(report: Report, out: str | Path) -> dict[str, Path]:
+def write_all(report: Report, out: str | Path, delta: dict | None = None) -> dict[str, Path]:
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     files = {
@@ -21,7 +21,7 @@ def write_all(report: Report, out: str | Path) -> dict[str, Path]:
         "stubs": out / "test_flagcov_stubs.py",
     }
     files["json"].write_text(json.dumps(report.to_dict(), indent=2, default=str), encoding="utf-8")
-    files["markdown"].write_text(markdown(report), encoding="utf-8")
+    files["markdown"].write_text(markdown(report, delta=delta), encoding="utf-8")
     files["badge"].write_text(badge(report), encoding="utf-8")
     files["stubs"].write_text(stubs(report), encoding="utf-8")
     return files
@@ -74,7 +74,7 @@ def terminal(report: Report, show_covered: bool = True) -> str:
 # --------------------------------------------------------------------------- markdown
 
 
-def markdown(report: Report, changed_flags: set[str] | None = None) -> str:
+def markdown(report: Report, changed_flags: set[str] | None = None, delta: dict | None = None) -> str:
     lines = [
         "## 🚩 FlagCov: feature flag coverage",
         "",
@@ -85,6 +85,10 @@ def markdown(report: Report, changed_flags: set[str] | None = None) -> str:
     worst = report.worst_flag
     if worst and worst.untested_traffic > 0:
         lines += [f"Riskiest flag: `{worst.flag}`: **{_pct(worst.untested_traffic)}** of its production traffic runs code no test has executed.", ""]
+    if delta:
+        from flagcov.history import markdown_delta
+
+        lines += [markdown_delta(delta)]
     if changed_flags is not None:
         if changed_flags:
             lines += ["Flags touched by this change: " + ", ".join(f"`{k}`" for k in sorted(changed_flags)), ""]

@@ -42,6 +42,7 @@ class FlagState:
     targeting_verified: bool | None = None
 
     stale: bool = False  # no scanned code reads this flag, so there is no code path to test
+    share: float | None = None  # segment states: measured/stated share of identities, in percent
 
     @property
     def required(self) -> bool:
@@ -60,7 +61,8 @@ class FlagState:
     @property
     def where(self) -> str:
         if self.kind == "segment":
-            return f'segment "{self.segment}" ({self.rule})'
+            size = f", {_pct(self.share)} of identities" if self.share is not None else ""
+            return f'segment "{self.segment}" ({self.rule}){size}'
         if self.kind == "identity":
             return f'identity override "{self.identifier}"'
         if self.kind == "kill_switch":
@@ -81,7 +83,14 @@ class FlagSummary:
         if self.stale:
             return 0.0
         population = [s for s in self.states if s.kind in ("default", "variant") and s.weight is not None]
-        return sum(s.weight or 0 for s in population if not s.covered)
+        untested = sum(s.weight or 0 for s in population if not s.covered)
+        segs = [s for s in self.states if s.kind == "segment"]
+        if segs and all(s.share is not None for s in segs):
+            # Known segment sizes: segment members get the override, everyone else gets the split.
+            # (Approximation: segments treated as disjoint.)
+            in_segments = min(100.0, sum(s.share or 0 for s in segs))
+            untested = untested * (100.0 - in_segments) / 100.0 + sum(s.share or 0 for s in segs if not s.covered)
+        return untested
 
     @property
     def untested_rules(self) -> list[FlagState]:
@@ -154,6 +163,7 @@ class Report:
                             "enabled": s.enabled,
                             "value": s.value,
                             "weight": s.weight,
+                            "share": s.share,
                             "segment": s.segment,
                             "rule": s.rule,
                             "identifier": s.identifier,
@@ -339,6 +349,7 @@ def analyze(
     doc: dict[str, Any],
     records: Iterable[Record],
     referenced_flags: dict[str, list[str]] | None = None,
+    segment_shares: dict[str, float] | None = None,
 ) -> Report:
     """Build a coverage report.
 
@@ -361,6 +372,8 @@ def analyze(
                     state.hits += 1
                     if r.test and r.test not in state.tests:
                         state.tests.append(r.test)
+            if state.kind == "segment" and segment_shares and state.segment in segment_shares:
+                state.share = float(segment_shares[state.segment])
             if state.kind == "segment" and matcher.available:
                 verified = False
                 for r in flag_records:

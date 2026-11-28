@@ -111,3 +111,23 @@ def test_xdist_workers_are_merged(project):
     evaluations = json.loads((project.path / ".flagcov" / "evaluations.json").read_text())
     assert {e["test"] for e in evaluations} >= {"test_shop.py::test_classic", "test_shop.py::test_dark"}
     assert not list((project.path / ".flagcov" / "workers").glob("*.json"))
+
+
+def test_segment_shares_baseline_history_and_extra_evaluations(project):
+    project.path.joinpath("shares.json").write_text('{"enterprise": 4}')
+    project.path.joinpath("base.json").write_text('{"state_coverage": 10, "untested_traffic": 100, "flags": {"checkout_flow": 50}}')
+    extra = project.path / "js-evals"
+    extra.mkdir()
+    extra.joinpath("evaluations-js-1.json").write_text('[{"flag": "checkout_flow", "value": "express", "value_type": "string", "source": "openfeature-js"}]')
+    result = project.runpytest_subprocess(
+        "--flagcov", "--flagcov-env", "environment.json", "--flagcov-segment-shares", "shares.json",
+        "--flagcov-baseline", "base.json", "--flagcov-history", "hist.jsonl", "--flagcov-extra-evaluations", "js-evals",
+    )
+    result.assert_outcomes(passed=5)
+    result.stdout.fnmatch_lines(["*4% of identities*", "*vs baseline: flag states tested 10% ->*"])
+    report = json.loads((project.path / ".flagcov" / "report.json").read_text())
+    states = {s["label"]: s for f in report["flags"] if f["flag"] == "checkout_flow" for s in f["states"]}
+    assert states["express"]["covered"] is True  # came from the JavaScript evaluations
+    assert states["invoice"]["share"] == 4
+    assert "Compared with the base branch" in (project.path / ".flagcov" / "report.md").read_text(encoding="utf-8")
+    assert len((project.path / "hist.jsonl").read_text().splitlines()) == 1

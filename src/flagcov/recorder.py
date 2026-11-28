@@ -55,7 +55,20 @@ class Recorder:
     @staticmethod
     def load(path: str | Path) -> list[Record]:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
-        return [Record(**item) for item in data]
+        fields = Record.__dataclass_fields__
+        return [Record(**{k: v for k, v in item.items() if k in fields}) for item in data]
+
+    @staticmethod
+    def load_many(paths: "list[str | Path]") -> list[Record]:
+        """Merge evaluations from files and/or directories (any language that writes the same schema:
+        Python's pytest plugin, the JavaScript OpenFeature hook, ...)."""
+        out: list[Record] = []
+        for raw in paths:
+            p = Path(raw)
+            files = sorted(p.rglob("evaluations*.json")) if p.is_dir() else ([p] if p.is_file() else [])
+            for f in files:
+                out.extend(Recorder.load(f))
+        return out
 
 
 def _jsonable(value: Any) -> Any:

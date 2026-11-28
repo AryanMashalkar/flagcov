@@ -3,6 +3,8 @@
     flagcov fetch  --api-url http://localhost:8000/api/v1/ --key ser.xxx -o environment.json
     flagcov report --env environment.json [--evaluations .flagcov/evaluations.json] [--scan src] [--format table|md|json]
     flagcov scan   src/
+    flagcov segments --env environment.json --api-url URL --environment ENV_KEY --admin-api-key KEY -o shares.json
+    flagcov history .flagcov/history.jsonl
 """
 
 from __future__ import annotations
@@ -20,15 +22,30 @@ from flagcov.recorder import Recorder
 
 def _report(args: argparse.Namespace) -> int:
     doc = load_document(args.env, args.key, args.api_url)
-    evaluations = Path(args.evaluations)
-    records = Recorder.load(evaluations) if evaluations.is_file() else []
+    records = Recorder.load_many(args.evaluations or [".flagcov/evaluations.json"])
     referenced = None
     if args.scan:
         from flagcov.scan import scan_paths
 
         referenced = scan_paths(args.scan)
-    report = analyze(doc, records, referenced)
+    shares = None
+    if args.segment_shares:
+        from flagcov.segments import load_shares
+
+        shares = load_shares(args.segment_shares)
+    report = analyze(doc, records, referenced, shares)
     from flagcov import report as render
+
+    delta = None
+    if args.baseline:
+        from flagcov.history import compare, load_baseline
+
+        base = load_baseline(args.baseline)
+        delta = compare(report, base) if base else None
+    if args.history:
+        from flagcov.history import append
+
+        append(report, args.history)
 
     changed = set(args.only_flags.split(",")) if args.only_flags else None
     if args.diff_base:
@@ -36,9 +53,9 @@ def _report(args: argparse.Namespace) -> int:
 
         changed = (changed or set()) | changed_flags(args.diff_base)
     if args.out:
-        render.write_all(report, args.out)
+        render.write_all(report, args.out, delta)
     if args.format == "md":
-        print(render.markdown(report, changed))
+        print(render.markdown(report, changed, delta))
     elif args.format == "json":
         print(json.dumps(report.to_dict(), indent=2, default=str))
     elif args.format == "stubs":
@@ -48,6 +65,30 @@ def _report(args: argparse.Namespace) -> int:
     if args.fail_untested is not None and report.untested_traffic > args.fail_untested:
         print(f"FAIL: untested production traffic {report.untested_traffic:.1f}% > {args.fail_untested}%", file=sys.stderr)
         return 2
+    return 0
+
+
+def _segments(args: argparse.Namespace) -> int:
+    import os
+
+    from flagcov.segments import admin_auth, fetch_identities, shares_from_identities
+
+    doc = load_document(args.env, args.key, args.api_url)
+    auth = admin_auth(args.admin_token or os.environ.get("FLAGSMITH_ADMIN_TOKEN"), args.admin_api_key or os.environ.get("FLAGSMITH_ADMIN_API_KEY"))
+    api_url = args.api_url or os.environ.get("FLAGSMITH_API_URL") or "http://localhost:8000/api/v1/"
+    env_key = args.environment or os.environ.get("FLAGSMITH_CLIENT_KEY") or ""
+    identities = fetch_identities(api_url, env_key, auth, limit=args.limit)
+    result = shares_from_identities(doc, identities)
+    Path(args.output).write_text(json.dumps(result, indent=2), encoding="utf-8")
+    sizes = ", ".join(f"{k}: {v:.1f}%" for k, v in result["segments"].items()) or "no segments"
+    print(f"Measured {result['identities']} identities -> {sizes}. Saved to {args.output}")
+    return 0
+
+
+def _history(args: argparse.Namespace) -> int:
+    from flagcov.history import trend
+
+    print(trend(args.path, args.last))
     return 0
 
 
@@ -83,7 +124,10 @@ def main(argv: list[str] | None = None) -> int:
     r = sub.add_parser("report", help="Report flag coverage from recorded evaluations")
     r.add_argument("--env", help="Environment document JSON file (omit to fetch from the API)")
     env_args(r)
-    r.add_argument("--evaluations", default=".flagcov/evaluations.json")
+    r.add_argument("--evaluations", action="append", help="Evaluations file or directory (repeatable; merges Python + JavaScript runs). Default .flagcov/evaluations.json")
+    r.add_argument("--segment-shares", help="Segment sizes JSON (from `flagcov segments`, or hand-written {\"enterprise\": 4})")
+    r.add_argument("--baseline", help="report.json from the base branch, to show what changed")
+    r.add_argument("--history", help="Append this run to a JSON-lines history file")
     r.add_argument("--scan", action="append", help="Source path to scan for flag keys (repeatable)")
     r.add_argument("--format", choices=["table", "md", "json", "stubs"], default="table")
     r.add_argument("--only-flags", help="Comma-separated flags to focus on (e.g. flags touched by a PR)")
@@ -97,6 +141,21 @@ def main(argv: list[str] | None = None) -> int:
     env_args(f)
     f.add_argument("-o", "--output", default="environment.json")
     f.set_defaults(func=_fetch)
+
+    g = sub.add_parser("segments", help="Measure segment sizes from the identities stored in Flagsmith (Admin API)")
+    g.add_argument("--env", help="Environment document JSON (omit to fetch with --key/--api-url)")
+    env_args(g)
+    g.add_argument("--environment", help="Environment (client) key whose identities to read (or FLAGSMITH_CLIENT_KEY)")
+    g.add_argument("--admin-api-key", help="Organisation API key (or FLAGSMITH_ADMIN_API_KEY)")
+    g.add_argument("--admin-token", help="User API token (or FLAGSMITH_ADMIN_TOKEN)")
+    g.add_argument("--limit", type=int, default=5000)
+    g.add_argument("-o", "--output", default="segment-shares.json")
+    g.set_defaults(func=_segments)
+
+    h = sub.add_parser("history", help="Show flag coverage over time from a history file")
+    h.add_argument("path", nargs="?", default=".flagcov/history.jsonl")
+    h.add_argument("--last", type=int, default=20)
+    h.set_defaults(func=_history)
 
     s = sub.add_parser("scan", help="List flag keys read in source code")
     s.add_argument("paths", nargs="+")
