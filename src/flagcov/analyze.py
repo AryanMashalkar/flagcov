@@ -154,6 +154,7 @@ class Report:
                 {
                     "flag": f.flag,
                     "evaluated": f.evaluated,
+                    "stale": f.stale,
                     "untested_traffic": f.untested_traffic,
                     "states": [
                         {

@@ -223,3 +223,18 @@ def test_load_many_ignores_unknown_fields(tmp_path):
     f.write_text(json.dumps([{"flag": "x", "value": 1, "value_type": "number", "extra": "ignored"}]))
     assert Recorder.load_many([tmp_path])[0].flag == "x"
     assert Recorder.load_many([tmp_path / "nope"]) == []
+
+
+def test_baseline_ignores_stale_flags(tmp_path, doc):
+    referenced = {k: ["shop.py:1"] for k in ("checkout_flow", "dark_mode", "new_search", "free_shipping_threshold")}
+    records = [r for r in demo_records() if r.flag != "legacy_promo_banner"]
+    report = analyze(doc, records, referenced)
+    files = render.write_all(report, tmp_path)
+    base = load_baseline(files["json"])
+    assert "legacy_promo_banner" not in base["flags"]  # stale: no code reads it
+    assert compare(report, base)["flags"] == []  # same run, nothing changed
+    old = json.loads(files["json"].read_text())  # report.json written before "stale" was added
+    for f in old["flags"]:
+        f.pop("stale")
+    files["json"].write_text(json.dumps(old))
+    assert "legacy_promo_banner" not in load_baseline(files["json"])["flags"]
