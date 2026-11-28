@@ -36,7 +36,12 @@ def load_baseline(path: str | Path) -> dict[str, Any] | None:
         return {
             "state_coverage": data.get("state_coverage", 0),
             "untested_traffic": data.get("untested_traffic", 0),
-            "flags": {f["flag"]: f.get("untested_traffic", 0) for f in data["flags"] if not f.get("stale")},
+            # Stale flags aren't live; older report.json files only list them under unreferenced_flags.
+            "flags": {
+                f["flag"]: f.get("untested_traffic", 0)
+                for f in data["flags"]
+                if not f.get("stale", f["flag"] in (data.get("unreferenced_flags") or []) and not f.get("evaluated"))
+            },
         }
     return data
 
