@@ -13,6 +13,7 @@ on:
 permissions:
   contents: read
   pull-requests: write
+  actions: read  # the action compares with the base branch's flagcov-report artifact
 
 jobs:
   e2e:
@@ -34,6 +35,7 @@ jobs:
           python examples/selfhosted/seed.py --api-url http://localhost:8000/api/v1/ --out .selfhosted.env
           grep -E '^FLAGSMITH_(API_URL|SERVER_KEY)=' .selfhosted.env >> "$GITHUB_ENV"
           echo "::add-mask::$(grep FLAGSMITH_SERVER_KEY .selfhosted.env | cut -d= -f2)"
+          echo "::add-mask::$(grep FLAGSMITH_ADMIN_TOKEN .selfhosted.env | cut -d= -f2)"
 
       - name: Download the live environment document
         run: |
@@ -49,6 +51,12 @@ jobs:
           print("segments:", [s["name"] for s in doc["project"]["segments"]])
           PY
 
+      - name: Measure segment sizes from the identities stored in Flagsmith
+        run: |
+          set -a; . ./.selfhosted.env; set +a
+          flagcov segments --env examples/demo_shop/environment.live.json -o examples/demo_shop/segment-shares.json
+          python -c "import json; s = json.load(open('examples/demo_shop/segment-shares.json')); print(s); assert s['identities'] == 50 and s['segments']['enterprise'] == 4.0, s"
+
       - name: FlagCov (this repository's action) against live self-hosted Flagsmith
         uses: ./
         with:
@@ -57,6 +65,7 @@ jobs:
           server-key: ${{ env.FLAGSMITH_SERVER_KEY }}
           pytest-args: -p no:cacheprovider
           scan: "."
+          segment-shares: segment-shares.json
         env:
           FLAGCOV_ENV_DOCUMENT: ${{ github.workspace }}/examples/demo_shop/environment.live.json
 
@@ -71,6 +80,8 @@ jobs:
           assert states[("checkout_flow", "express")]["weight"] == 10
           assert states[("checkout_flow", "one_page")]["weight"] == 30
           assert any(s["segment"] == "enterprise" for s in states.values()), "segment override missing"
+          seg = next(s for s in states.values() if s["segment"] == "enterprise")
+          assert seg["share"] == 4.0, seg  # measured from live identities, not assumed
           assert "recommendation_v2" in r["unknown_flags"]
           assert "legacy_promo_banner" in r["unreferenced_flags"]
           print("Live self-hosted report verified:", r["state_coverage"], "% states covered")

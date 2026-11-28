@@ -129,10 +129,19 @@ def main() -> int:
     # 5. Server-side key for the environment document
     server_key = api.call("POST", f"environments/{env_key}/api-keys/", {"name": "flagcov"})["key"]
 
+    # 6. Identities with traits, created the way real SDK traffic creates them (2 of 50 are
+    #    enterprise = 4%), so `flagcov segments` can measure segment sizes from what Flagsmith stores.
+    for i in range(50):
+        body = {"identifier": f"customer-{i:03d}", "traits": [{"trait_key": "plan", "trait_value": "enterprise" if i < 2 else "free"}]}
+        req = urllib.request.Request(api.base + "identities/", data=json.dumps(body).encode(), method="POST")
+        req.add_header("Content-Type", "application/json")
+        req.add_header("X-Environment-Key", env_key)
+        urllib.request.urlopen(req, timeout=30).read()
+
     with open(args.out, "w", encoding="utf-8") as fh:
         fh.write(
             f"FLAGSMITH_API_URL={args.api_url}\nFLAGSMITH_SERVER_KEY={server_key}\nFLAGSMITH_CLIENT_KEY={env_key}\n"
-            f"FLAGSMITH_ADMIN_EMAIL={EMAIL}\nFLAGSMITH_ADMIN_PASSWORD={password}\n"
+            f"FLAGSMITH_ADMIN_EMAIL={EMAIL}\nFLAGSMITH_ADMIN_PASSWORD={password}\nFLAGSMITH_ADMIN_TOKEN={api.token}\n"
             f"FLAGSMITH_PROJECT_ID={project}\nFLAGSMITH_CHECKOUT_FEATURE_ID={checkout}\nFLAGSMITH_SEGMENT_ID={segment}\n"
         )
     print(f"Seeded project 'Demo Shop' (environment {env_key}). Keys written to {args.out}")

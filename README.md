@@ -134,6 +134,39 @@ You get one comment per PR, updated on every push, listing the untested states f
 
 This starts the official open-source Flagsmith image with Docker Compose and seeds a demo project through Flagsmith's REST API: flags, a 60/30/10 multivariate split, an `enterprise` segment with an override, and a server-side key. It then runs the demo shop's tests against the **live** environment document. Change a weight in the dashboard at <http://localhost:8000>, run it again, and watch the report change.
 
+### 5. JavaScript and TypeScript tests
+
+The [`flagcov-openfeature`](js) package is an OpenFeature hook for Node. One line in your Vitest config records every evaluation (any other runner: call `installFlagCov(OpenFeature)` in setup):
+
+```js
+// vitest.config.js
+export default defineConfig({ test: { setupFiles: ['flagcov-openfeature/vitest'] } });
+```
+
+```bash
+flagcov report --env environment.json --evaluations .flagcov --scan src
+# A Python backend and a JS frontend in ONE report:
+flagcov report --env environment.json --evaluations api/.flagcov --evaluations web/.flagcov
+```
+
+[`examples/js_shop`](examples/js_shop) is the demo shop in JavaScript, and CI runs it on every push: its green Vitest suite also misses the 10% `express` variant, and FlagCov says so. `flagOverride(OpenFeature, { checkout_flow: 'express' })` and `OFF` work like their Python twins.
+
+### 6. Segment sizes, trends and "what did this PR change?"
+
+**How big is each segment?** Flagsmith stores the identities your SDKs have seen, with their traits. `flagcov segments` reads them through the Admin API and runs each one through **Flagsmith's own evaluation engine** to measure every segment:
+
+```bash
+flagcov segments --env environment.json --environment <client key> --admin-api-key <org key> -o segment-shares.json
+# Measured 50 identities -> enterprise: 4.0%
+flagcov report --env environment.json --segment-shares segment-shares.json
+```
+
+Segment overrides then count toward untested traffic: if 4% of users are `enterprise` and their `invoice` checkout is untested, the riskiest-flag number goes from 10% to 13.6%. No identities stored? Write the sizes by hand (`{"enterprise": 4}`), or leave it out and FlagCov shows the rule without guessing.
+
+**Compared with the base branch.** The GitHub Action downloads the latest `flagcov-report` artifact from the PR's base branch and puts the change at the top of the comment: `🟢 untested traffic 10% → 0%`, plus each flag that moved. Locally: `flagcov report --baseline main-report.json`.
+
+**Over time.** `--history .flagcov/history.jsonl` appends one line per run (commit, coverage, untested traffic); `flagcov history` prints the trend with a sparkline.
+
 ## How Flagsmith is used
 
 FlagCov is built on Flagsmith. Take Flagsmith away and there's nothing to measure.
@@ -142,15 +175,16 @@ FlagCov is built on Flagsmith. Take Flagsmith away and there's nothing to measur
 |---|---|
 | **Environment document** (`GET /api/v1/environment-document/`, server-side key) | The source of truth for what production serves: flags, `percentage_allocation`, variant keys, segments, segment overrides, identity overrides. |
 | **Self-hosted Flagsmith** | `flagcov fetch` / `--flagcov-api-url` talk to any instance. CI boots the official image and checks the report against it on every push. |
-| **Flagsmith's evaluation engine** (`flag-engine`) | Checks whether the traits your tests used actually match each segment rule, the same way Flagsmith would. |
-| **OpenFeature + the Flagsmith provider** | The recording hook sits at the OpenFeature API level, so it sees every evaluation, including `variant` and `reason`. |
+| **Flagsmith's evaluation engine** (`flag-engine`) | Checks whether the traits your tests used actually match each segment rule, and measures segment sizes from stored identities, the same way Flagsmith would. |
+| **Admin API: identities and traits** | `flagcov segments` reads the identities Flagsmith has stored to size each segment from real traffic. |
+| **OpenFeature + the Flagsmith provider** | The recording hook sits at the OpenFeature API level (Python and JavaScript), so it sees every evaluation, including `variant` and `reason`. |
 | **Native Flagsmith Python SDK** | `Flags.is_feature_enabled` / `get_feature_value` are recorded too, with the identity and traits used. |
 | **Flagsmith's own codebase** | We run FlagCov on part of Flagsmith's open-source test suite every week. See [Dogfooding](#dogfooding-flagcov-on-flagsmiths-own-tests). |
 
 ## Proof it works
 
-- **79 tests**, run on Python 3.10–3.13 on Linux, plus Windows and macOS ([CI](.github/workflows/ci.yml)).
-- **Real self-hosted Flagsmith in CI** ([workflow](.github/workflows/selfhosted-e2e.yml)): boots the official Docker image, seeds it through the REST API, fetches the live document, runs the demo with **this repo's own GitHub Action**, and asserts that the report found the untested 10% variant, the segment, the missing flag and the stale flag.
+- **97 Python tests + 5 JavaScript tests**, run on Python 3.10–3.13 on Linux, plus Windows and macOS, and Node 22 ([CI](.github/workflows/ci.yml)). CI also runs the JS example and one merged Python + JS report.
+- **Real self-hosted Flagsmith in CI** ([workflow](.github/workflows/selfhosted-e2e.yml)): boots the official Docker image, seeds it through the REST API, fetches the live document, runs the demo with **this repo's own GitHub Action**, and asserts that the report found the untested 10% variant, the segment, the missing flag and the stale flag. It also creates 50 identities through the SDK API and checks that `flagcov segments` measures the `enterprise` segment at exactly 4% from the live instance.
 - **A real pull request** with FlagCov's comment on it: see [PR #1](https://github.com/AryanMashalkar/flagcov/pull/1), where the comment is posted by CI from a live self-hosted Flagsmith.
 
 ## Dogfooding: FlagCov on Flagsmith's own tests
@@ -192,20 +226,23 @@ Each flag state Flagsmith can serve (the control value, each variant, each segme
 
 ## Limitations (being upfront)
 
-- **Python and pytest only for now.** JavaScript/TypeScript (Jest/Vitest) is next. The OpenFeature JS SDK has the same hook model, so the analyser and reports carry over.
-- **Segment traffic isn't measured.** We show the rule, not a guessed percentage. Flagsmith's analytics could fill this in later.
+- **Python and JavaScript/TypeScript.** pytest gets a plugin; Node gets an OpenFeature hook (Vitest setup included, other runners need one line). Go, Java and the rest are not covered yet, but any OpenFeature hook writing the same JSON would work.
+- **Segment sizes come from the identities Flagsmith has stored.** If your SDKs don't identify users, give the sizes by hand or FlagCov shows the rule instead of guessing. Sizes are a share of identities, not of requests.
+- **The npm package isn't published yet.** Use it from this repo (`"flagcov-openfeature": "file:path/to/flagcov/js"`) until it is.
 - **The code scanner is pattern-based.** It finds string-literal flag keys. A key built at runtime (`f"flag_{name}"`) won't be found.
 - **Overrides of the same value can be ambiguous.** If a segment serves the same value as the control, testing the value covers both, because it's the same code path.
 
 ## Project layout
 
 ```
-src/flagcov/       analyser, recorder, pytest plugin, reports, scanner, CLI
-action.yml         GitHub Action (PR comment, job summary, CI gate)
+src/flagcov/       analyser, recorder, pytest plugin, reports, scanner, segments, history, CLI
+js/                flagcov-openfeature: the JavaScript/TypeScript OpenFeature hook (+ Vitest setup)
+action.yml         GitHub Action (PR comment, base-branch delta, job summary, CI gate)
 examples/demo_shop the demo: a tiny shop with a hidden bug behind a 10% variant
+examples/js_shop   the same shop in JavaScript, tested with Vitest
 examples/selfhosted official Flagsmith docker-compose + REST seeding script
 docs/              demo GIF, video script, GIF generator
-tests/             79 tests (unit, pytester end-to-end, xdist, live HTTP)
+tests/             97 tests (unit, pytester end-to-end, xdist, live HTTP, fake Admin API)
 ```
 
 ## Contributing
@@ -214,8 +251,9 @@ tests/             79 tests (unit, pytester end-to-end, xdist, live HTTP)
 python -m venv .venv && . .venv/bin/activate
 pip install -e ".[dev]"
 pytest
+cd js && npm ci && npm test
 ```
 
-Issues and PRs welcome, especially for JS/TS support.
+Issues and PRs welcome, especially hooks for more OpenFeature SDKs (Go, Java, .NET).
 
 MIT licensed.

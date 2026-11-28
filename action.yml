@@ -33,6 +33,15 @@ inputs:
   focus-changed-flags:
     description: In the PR comment, focus on flags touched by the pull request's diff
     default: "true"
+  segment-shares:
+    description: "Segment sizes JSON (from flagcov segments, or hand-written like {\"enterprise\": 4}), so segment overrides count toward untested traffic"
+    default: ""
+  extra-evaluations:
+    description: More evaluation files or directories to merge (space separated), e.g. the .flagcov folder of your JavaScript tests
+    default: ""
+  baseline:
+    description: '"auto" compares with the latest flagcov-report artifact from the base branch (needs actions read permission), a path to a report.json, or "" to skip'
+    default: "auto"
   github-token:
     description: Token used to comment on the pull request
     default: ${{ github.token }}
@@ -52,6 +61,22 @@ runs:
       shell: bash
       run: python -m pip install --quiet "${{ github.action_path }}[flagsmith]"
 
+    - name: Fetch the base branch's FlagCov report
+      id: baseline
+      if: inputs.baseline == 'auto' && github.base_ref != ''
+      shell: bash
+      continue-on-error: true
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        REPO: ${{ github.repository }}
+        BASE: ${{ github.base_ref }}
+      run: |
+        id=$(gh api "repos/$REPO/actions/artifacts?name=flagcov-report&per_page=50"           --jq "[.artifacts[] | select(.workflow_run.head_branch == \"$BASE\" and (.expired | not))][0].id // empty")
+        if [ -z "$id" ]; then echo "No flagcov-report artifact on $BASE yet; skipping the comparison."; exit 0; fi
+        dir="$RUNNER_TEMP/flagcov-baseline"; mkdir -p "$dir"
+        gh api "repos/$REPO/actions/artifacts/$id/zip" > "$dir/base.zip"
+        unzip -o -q "$dir/base.zip" report.json -d "$dir" && echo "path=$dir/report.json" >> "$GITHUB_OUTPUT"
+
     - name: Run tests with FlagCov
       id: pytest
       shell: bash
@@ -64,6 +89,8 @@ runs:
         if [ -n "${{ inputs.environment-document }}" ]; then args+=(--flagcov-env "${{ inputs.environment-document }}"); fi
         for p in ${{ inputs.scan }}; do args+=(--flagcov-scan "$p"); done
         if [ -n "${{ inputs.fail-untested }}" ]; then args+=(--flagcov-fail-untested "${{ inputs.fail-untested }}"); fi
+        if [ -n "${{ inputs.segment-shares }}" ]; then args+=(--flagcov-segment-shares "${{ inputs.segment-shares }}"); fi
+        for p in ${{ inputs.extra-evaluations }}; do args+=(--flagcov-extra-evaluations "$p"); done
         set +e
         python -m pytest "${args[@]}" ${{ inputs.pytest-args }}
         echo "exit_code=$?" >> "$GITHUB_OUTPUT"
@@ -89,6 +116,11 @@ runs:
         args=(report --evaluations .flagcov/evaluations.json --format md)
         if [ -n "${{ inputs.environment-document }}" ]; then args+=(--env "${{ inputs.environment-document }}"); fi
         for p in ${{ inputs.scan }}; do args+=(--scan "$p"); done
+        for p in ${{ inputs.extra-evaluations }}; do args+=(--evaluations "$p"); done
+        if [ -n "${{ inputs.segment-shares }}" ]; then args+=(--segment-shares "${{ inputs.segment-shares }}"); fi
+        base="${{ steps.baseline.outputs.path }}"
+        if [ -z "$base" ] && [ "${{ inputs.baseline }}" != "auto" ]; then base="${{ inputs.baseline }}"; fi
+        if [ -n "$base" ] && [ -f "$base" ]; then args+=(--baseline "$base"); fi
         if [ "${{ inputs.focus-changed-flags }}" = "true" ] && [ -n "${{ github.base_ref }}" ]; then
           git fetch --quiet --depth=100 origin "${{ github.base_ref }}" || true
           args+=(--diff-base "origin/${{ github.base_ref }}")
