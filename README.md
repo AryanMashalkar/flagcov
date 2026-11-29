@@ -71,6 +71,21 @@ NOT SAFE: 50% of traffic would run untested code (now 10%). 'express' has never 
 
 The PR comment carries an **Experiment readiness** table for the experiments a change touches, so reviewers see the experiment state next to the code.
 
+## For teams: dashboard, real-time guard, Security tab, policy
+
+**[🖥️ Live dashboard →](https://aryanmashalkar.github.io/flagcov/)** (rebuilt on every push from the demo shop, with the trend over time)
+
+| | What it does | How |
+|---|---|---|
+| **Dashboard** | One self-contained HTML page: headline numbers, experiment split bars, every flag state with the tests that ran it, policy results, trend chart. No external assets, so it works as a CI artifact, offline, or on GitHub Pages. | `report.html` in `.flagcov/` on every run, or `flagcov report --format html` |
+| **Real-time guard** | A teammate ramps a variant in the Flagsmith dashboard at 6 PM on a Friday. Flagsmith calls `flagcov watch` (environment webhook), which re-reads the live environment, compares it with what your tests ran, and alerts within seconds: `checkout_flow / express: 10% -> 50% (arm NEVER TESTED)`. It posts to Slack-compatible webhooks, verifies Flagsmith's `X-Flagsmith-Signature`, and can poll instead where webhooks aren't available. | `flagcov watch --evaluations .flagcov --notify-url <slack hook> --secret <webhook secret>` |
+| **Security tab** | Findings as SARIF 2.1.0, anchored at the line of code that reads the flag, so untested arms and missing flags show up as code-scanning alerts and in PR annotations. | Action input `sarif: true` (or `report.sarif` in `.flagcov/`) |
+| **Team policy** | Rules in `.flagcov.toml`, enforced in CI: max untested traffic (global or per flag), "every experiment must be ready", required kill-switch tests, no unknown or stale flags. Typos in rule names are rejected. | [`examples/policy/.flagcov.toml`](examples/policy/.flagcov.toml), picked up automatically from the repo root |
+
+**Proved against real Flagsmith on every push:** the [self-hosted end-to-end workflow](.github/workflows/selfhosted-e2e.yml) starts `flagcov watch`, registers it as an environment webhook in a live self-hosted Flagsmith, ramps `express` from 10% to 50% through Flagsmith's REST API (as a teammate would in the dashboard), and fails unless the guard raises the alert. In the latest run the alert came from Flagsmith's own `FLAG_UPDATED` webhook **about one second** after the change. Self-hosted note: Flagsmith blocks webhooks to private addresses (SSRF protection), so the demo allows exactly one host with Flagsmith's `SSRF_ALLOWED_HOSTS` setting ([docker-compose.yml](examples/selfhosted/docker-compose.yml)).
+
+The same run uploads FlagCov's SARIF, so this repo's [Security tab](https://github.com/AryanMashalkar/flagcov/security/code-scanning) shows the demo shop's untested arms as code-scanning alerts.
+
 ### Things it catches that nothing else does
 
 | Finding | Why it matters |
@@ -201,7 +216,7 @@ FlagCov is built on Flagsmith. Take Flagsmith away and there's nothing to measur
 
 ## Proof it works
 
-- **106 Python tests + 5 JavaScript tests**, run on Python 3.10–3.13 on Linux, plus Windows and macOS, and Node 22 ([CI](.github/workflows/ci.yml)). CI also runs the JS example and one merged Python + JS report.
+- **118 Python tests + 5 JavaScript tests**, run on Python 3.10–3.13 on Linux, plus Windows and macOS, and Node 22 ([CI](.github/workflows/ci.yml)). CI also runs the JS example and one merged Python + JS report.
 - **Real self-hosted Flagsmith in CI** ([workflow](.github/workflows/selfhosted-e2e.yml)): boots the official Docker image, seeds it through the REST API, fetches the live document, runs the demo with **this repo's own GitHub Action**, and asserts that the report found the untested 10% variant, the segment, the missing flag and the stale flag. It also creates 50 identities through the SDK API and checks that `flagcov segments` measures the `enterprise` segment at exactly 4% from the live instance.
 - **A real pull request** with FlagCov's comment on it: see [PR #1](https://github.com/AryanMashalkar/flagcov/pull/1), where the comment is posted by CI from a live self-hosted Flagsmith.
 
@@ -253,14 +268,14 @@ Each flag state Flagsmith can serve (the control value, each variant, each segme
 ## Project layout
 
 ```
-src/flagcov/       analyser, recorder, pytest plugin, reports, scanner, segments, history, CLI
+src/flagcov/       analyser, recorder, pytest plugin, reports (terminal/MD/HTML/SARIF), experiments, policy, watch, scanner, segments, history, CLI
 js/                flagcov-openfeature: the JavaScript/TypeScript OpenFeature hook (+ Vitest setup)
 action.yml         GitHub Action (PR comment, base-branch delta, job summary, CI gate)
 examples/demo_shop the demo: a tiny shop with a hidden bug behind a 10% variant
 examples/js_shop   the same shop in JavaScript, tested with Vitest
 examples/selfhosted official Flagsmith docker-compose + REST seeding script
 docs/              demo GIF, video script, GIF generator
-tests/             106 tests (unit, pytester end-to-end, xdist, live HTTP, fake Admin API)
+tests/             118 tests (unit, pytester end-to-end, xdist, live HTTP, fake Admin API)
 ```
 
 ## Contributing
