@@ -68,6 +68,11 @@ def terminal(report: Report, show_covered: bool = True) -> str:
         out.append("Read in code but missing from Flagsmith: " + ", ".join(report.unknown_flags))
     if report.unreferenced_flags:
         out.append("In Flagsmith but never read in the scanned code: " + ", ".join(report.unreferenced_flags))
+    from flagcov.experiments import terminal as experiments_terminal
+
+    exp = experiments_terminal(report, show_covered)
+    if exp:
+        out += ["", exp]
     return "\n".join(out)
 
 
@@ -110,6 +115,12 @@ def markdown(report: Report, changed_flags: set[str] | None = None, delta: dict 
         lines.append("")
     else:
         lines += ["✅ Every flag state production can serve was exercised by the tests.", ""]
+
+    from flagcov.experiments import markdown as experiments_markdown
+
+    exp = experiments_markdown(report, changed_flags)
+    if exp:
+        lines += [exp]
 
     kill = [s for s in report.states if s.kind == "kill_switch" and not s.covered and not s.stale]
     if kill:

@@ -24,7 +24,23 @@ def summary(report: Report) -> dict[str, Any]:
         "state_coverage": round(report.state_coverage, 2),
         "untested_traffic": round(report.untested_traffic, 2),
         "flags": {f.flag: round(f.untested_traffic, 2) for f in report.live_flags},
+        "splits": _splits(report),
     }
+
+
+def _splits(report: Report) -> dict[str, dict[str, float]]:
+    from flagcov.experiments import splits
+
+    return splits(report)
+
+
+def _splits_from_report_json(data: dict[str, Any]) -> dict[str, dict[str, float]]:
+    out = {}
+    for f in data["flags"]:
+        if f.get("stale") or not any(s.get("kind") == "variant" for s in f.get("states", [])):
+            continue
+        out[f["flag"]] = {s["label"]: float(s["weight"] or 0) for s in f["states"] if s.get("kind") in ("default", "variant") and s.get("weight") is not None}
+    return out
 
 
 def load_baseline(path: str | Path) -> dict[str, Any] | None:
@@ -42,11 +58,14 @@ def load_baseline(path: str | Path) -> dict[str, Any] | None:
                 for f in data["flags"]
                 if not f.get("stale", f["flag"] in (data.get("unreferenced_flags") or []) and not f.get("evaluated"))
             },
+            "splits": _splits_from_report_json(data),
         }
     return data
 
 
 def compare(report: Report, baseline: dict[str, Any]) -> dict[str, Any]:
+    from flagcov.experiments import split_changes
+
     now = summary(report)
     flags = []
     for name in sorted(set(now["flags"]) | set(baseline.get("flags", {}))):
@@ -58,6 +77,7 @@ def compare(report: Report, baseline: dict[str, Any]) -> dict[str, Any]:
         "state_coverage": (baseline.get("state_coverage", 0), now["state_coverage"]),
         "untested_traffic": (baseline.get("untested_traffic", 0), now["untested_traffic"]),
         "flags": flags,
+        "splits": split_changes(report, baseline.get("splits") or {}),
     }
 
 
@@ -130,4 +150,8 @@ def markdown_delta(delta: dict[str, Any]) -> str:
             else:
                 changes.append(f"`{f['flag']}` {b:.0f}% → {a:.0f}% untested")
         out.append("Changed flags: " + ", ".join(changes))
+    if delta.get("splits"):
+        from flagcov.experiments import markdown_split_changes
+
+        out.append(markdown_split_changes(delta["splits"]).rstrip())
     return "\n".join(out) + "\n"

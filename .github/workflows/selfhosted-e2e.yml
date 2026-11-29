@@ -89,6 +89,17 @@ jobs:
           print("Live self-hosted report verified:", r["state_coverage"], "% states covered")
           PY
 
+      - name: Experiment guard against the live instance
+        working-directory: examples/demo_shop
+        run: |
+          flagcov experiments --env environment.live.json --evaluations .flagcov
+          set +e
+          flagcov ramp checkout_flow express 50 --env environment.live.json --evaluations .flagcov
+          code=$?
+          set -e
+          if grep -q 'flag_override("checkout_flow", "express")' test_shop.py; then want=0; else want=2; fi
+          test "$code" = "$want" || { echo "ramp exit $code, expected $want"; exit 1; }
+
       - name: Flagsmith logs on failure
         if: failure()
         run: docker compose -f examples/selfhosted/docker-compose.yml logs --tail=200 flagsmith

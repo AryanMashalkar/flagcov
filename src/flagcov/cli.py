@@ -5,6 +5,8 @@
     flagcov scan   src/
     flagcov segments --env environment.json --api-url URL --environment ENV_KEY --admin-api-key KEY -o shares.json
     flagcov history .flagcov/history.jsonl
+    flagcov experiments --env environment.json              # every arm of every A/B test tested?
+    flagcov ramp checkout_flow express 50 --env environment.json   # safe to ramp in Flagsmith?
 """
 
 from __future__ import annotations
@@ -18,6 +20,46 @@ from flagcov import __version__
 from flagcov.analyze import analyze
 from flagcov.environment import EnvironmentError_, load_document
 from flagcov.recorder import Recorder
+
+
+def _build(args: argparse.Namespace):
+    doc = load_document(args.env, args.key, args.api_url)
+    records = Recorder.load_many(args.evaluations or [".flagcov/evaluations.json"])
+    referenced = None
+    if args.scan:
+        from flagcov.scan import scan_paths
+
+        referenced = scan_paths(args.scan)
+    shares = None
+    if args.segment_shares:
+        from flagcov.segments import load_shares
+
+        shares = load_shares(args.segment_shares)
+    return analyze(doc, records, referenced, shares)
+
+
+def _experiments(args: argparse.Namespace) -> int:
+    from flagcov import experiments as ex
+
+    report = _build(args)
+    exps = ex.experiments(report)
+    if args.json:
+        print(json.dumps([e.to_dict() for e in exps], indent=2))
+    else:
+        print(ex.terminal(report) or "No multivariate flags (experiments) in this environment.")
+    return 0 if all(e.ready for e in exps) or not args.fail_not_ready else 2
+
+
+def _ramp(args: argparse.Namespace) -> int:
+    from flagcov import experiments as ex
+
+    try:
+        result = ex.ramp(ex.find(_build(args), args.flag), args.arm, args.percent)
+    except (KeyError, ValueError) as exc:
+        print(f"flagcov: {exc.args[0]}", file=sys.stderr)
+        return 1
+    print(json.dumps(result, indent=2) if args.json else ex.ramp_text(result))
+    return 0 if result["safe"] else 2
 
 
 def _report(args: argparse.Namespace) -> int:
@@ -136,6 +178,26 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--out", help="Also write report.json, report.md, badge.svg and stubs here")
     r.add_argument("--fail-untested", type=float, help="Exit 2 if untested production traffic is above this percent")
     r.set_defaults(func=_report)
+
+    def source_args(p: argparse.ArgumentParser) -> None:
+        p.add_argument("--env", help="Environment document JSON file (omit to fetch from the API)")
+        env_args(p)
+        p.add_argument("--evaluations", action="append", help="Evaluations file or directory (repeatable). Default .flagcov/evaluations.json")
+        p.add_argument("--scan", action="append", help="Source path to scan for flag keys (repeatable)")
+        p.add_argument("--segment-shares", help="Segment sizes JSON")
+        p.add_argument("--json", action="store_true")
+
+    e = sub.add_parser("experiments", help="Is every arm of every experiment (multivariate flag) tested? Ready to ramp?")
+    source_args(e)
+    e.add_argument("--fail-not-ready", action="store_true", help="Exit 2 if any experiment has an untested arm with traffic")
+    e.set_defaults(func=_experiments)
+
+    rp = sub.add_parser("ramp", help="Before changing a split in Flagsmith: how much traffic would hit untested code?")
+    rp.add_argument("flag")
+    rp.add_argument("arm")
+    rp.add_argument("percent", type=float)
+    source_args(rp)
+    rp.set_defaults(func=_ramp)
 
     f = sub.add_parser("fetch", help="Download the environment document from Flagsmith")
     env_args(f)
