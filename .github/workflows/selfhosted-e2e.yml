@@ -109,10 +109,8 @@ jobs:
           nohup flagcov watch --evaluations "$RUNNER_TEMP/evals" --port 8787 --poll 15 --log "$RUNNER_TEMP/alerts.jsonl" > "$RUNNER_TEMP/watch.log" 2>&1 &
           for i in $(seq 1 30); do curl -sf http://localhost:8787/status > /dev/null && break; sleep 1; done
           cat "$RUNNER_TEMP/watch.log"
-          cid=$(docker compose -f examples/selfhosted/docker-compose.yml ps -q flagsmith)
-          gw=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.Gateway}}{{end}}' "$cid")
-          echo "Flagsmith reaches the runner at $gw"
-          python examples/selfhosted/ramp.py --arm express --percent 50 --webhook "http://$gw:8787/flagsmith-webhook"
+          # Flagsmith reaches the runner as "flagcov-watch" (extra_hosts + SSRF_ALLOWED_HOSTS in docker-compose.yml)
+          python examples/selfhosted/ramp.py --arm express --percent 50 --webhook "http://flagcov-watch:8787/flagsmith-webhook"
           for i in $(seq 1 90); do grep -q '"alert": true' "$RUNNER_TEMP/alerts.jsonl" 2>/dev/null && break; sleep 1; done
           echo "--- watcher output"; cat "$RUNNER_TEMP/watch.log"
           python - <<'PY'
