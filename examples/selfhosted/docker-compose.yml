@@ -40,7 +40,7 @@ x-flagsmith-env: &flagsmith-env
 
   # FlagCov demo: let Flagsmith call the `flagcov watch` guard running on the Docker host.
   # Flagsmith blocks webhooks to private addresses (SSRF protection); this allows exactly one host.
-  SSRF_ALLOWED_HOSTS: flagcov-watch
+  SSRF_ALLOWED_HOSTS: flagcov-watch.test
 
 volumes:
   pgdata:
@@ -82,7 +82,7 @@ services:
     environment:
       <<: *flagsmith-env
     extra_hosts:
-      - flagcov-watch:host-gateway
+      - flagcov-watch.test:host-gateway
     ports:
       - 8000:8000
     depends_on:
@@ -97,7 +97,7 @@ services:
     environment:
       <<: *flagsmith-env
     extra_hosts:
-      - flagcov-watch:host-gateway
+      - flagcov-watch.test:host-gateway
     ports:
       - 8001:8000
     depends_on:
