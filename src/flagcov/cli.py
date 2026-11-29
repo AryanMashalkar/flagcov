@@ -286,6 +286,14 @@ def main(argv: list[str] | None = None) -> int:
     s.set_defaults(func=_scan)
 
     args = parser.parse_args(argv)
+    # Reports contain emoji (Markdown, HTML, SARIF messages). Legacy consoles such as Windows
+    # cp1252 can't encode them, so always write UTF-8 rather than crash mid-report.
+    for stream in (sys.stdout, sys.stderr):
+        if (getattr(stream, "encoding", "") or "").lower().replace("-", "") != "utf8" and hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except (ValueError, OSError):  # pragma: no cover - stream already in use / not reconfigurable
+                pass
     try:
         return args.func(args)
     except EnvironmentError_ as exc:

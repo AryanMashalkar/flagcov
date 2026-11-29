@@ -120,3 +120,15 @@ def test_write_all_includes_html_and_sarif(report, tmp_path):
     files = render.write_all(report, tmp_path)
     assert files["html"].read_text(encoding="utf-8").startswith("<!doctype html>")
     assert json.loads(files["sarif"].read_text(encoding="utf-8"))["version"] == "2.1.0"
+
+
+def test_cli_survives_a_legacy_console_encoding(demo_env_path, monkeypatch):
+    import io
+    import sys
+
+    raw = io.BytesIO()
+    console = io.TextIOWrapper(raw, encoding="cp1252")  # e.g. a Windows terminal
+    monkeypatch.setattr(sys, "stdout", console)
+    assert main(["report", "--env", str(demo_env_path), "--evaluations", "none.json", "--format", "html"]) == 0
+    console.flush()
+    assert "🚩".encode() in raw.getvalue()

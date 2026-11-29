@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "flagcov"
-version = "0.1.0"
+version = "0.2.0"
 description = "Experiment safety for Flagsmith: code coverage for every arm of every A/B test, weighted by real production traffic."
 readme = "README.md"
 license = "MIT"
