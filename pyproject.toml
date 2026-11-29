@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "flagcov"
 version = "0.1.0"
-description = "Code coverage for feature flags: find the Flagsmith flag states your tests never ran, weighted by real production traffic."
+description = "Experiment safety for Flagsmith: code coverage for every arm of every A/B test, weighted by real production traffic."
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.10"

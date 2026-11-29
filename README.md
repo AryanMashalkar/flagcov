@@ -1,7 +1,7 @@
 # FlagCov 🚩
 
-**Code coverage for feature flags.**
-Your tests are green. But are they testing what Flagsmith is actually serving your users?
+**Experiment safety for Flagsmith: code coverage for every arm of every A/B test.**
+Your tests are green. But before an experiment gets real users, has every variant Flagsmith will serve actually been run by a test?
 
 [![CI](https://github.com/AryanMashalkar/flagcov/actions/workflows/ci.yml/badge.svg)](https://github.com/AryanMashalkar/flagcov/actions/workflows/ci.yml)
 [![Self-hosted Flagsmith e2e](https://github.com/AryanMashalkar/flagcov/actions/workflows/selfhosted-e2e.yml/badge.svg)](https://github.com/AryanMashalkar/flagcov/actions/workflows/selfhosted-e2e.yml)
@@ -53,6 +53,24 @@ Read in code but missing from Flagsmith: recommendation_v2
 4. **It writes the missing tests for you**: a parametrised pytest per untested state, using a `flag_override` fixture that forces any variant, or the "flag turned off" path.
 5. **It comments on your pull request** (GitHub Action), focused on the flags that PR touches.
 
+## Built for experimentation
+
+In Flagsmith, an experiment is a multivariate flag: a control plus variants, each with a traffic weight. The weights change in the dashboard, without a pull request. FlagCov treats every multivariate flag as an experiment and guards it at the three moments that matter:
+
+| Moment | Command | What you get |
+|---|---|---|
+| **Before launch** | `flagcov experiments` | Per experiment, every arm with its traffic and whether a test ran it. Verdict: **READY** or **NOT READY**. `--fail-not-ready` turns it into a CI gate. |
+| **Before a ramp** | `flagcov ramp checkout_flow express 50` | "Ramping `express` 10% → 50% sends **50%** of checkouts to code no test has run." Exits 2 when unsafe, so a release script can stop. |
+| **After a dashboard change** | GitHub Action (automatic) | The PR comment flags splits changed in Flagsmith since the base branch: `checkout_flow` → `express` 10% → 40% (**untested**). |
+
+```
+$ flagcov ramp checkout_flow express 50 --env environment.json
+Ramp checkout_flow / express: 10% -> 50%   (split after: classic 20%, one_page 30%, express 50%)
+NOT SAFE: 50% of traffic would run untested code (now 10%). 'express' has never been run by a test.
+```
+
+The PR comment carries an **Experiment readiness** table for the experiments a change touches, so reviewers see the experiment state next to the code.
+
 ### Things it catches that nothing else does
 
 | Finding | Why it matters |
@@ -67,7 +85,7 @@ Read in code but missing from Flagsmith: recommendation_v2
 ## Honest numbers, no made-up maths
 
 - **Variant percentages are exact.** They come straight from `percentage_allocation` in Flagsmith.
-- **Segments never get a fake percentage.** Flagsmith knows the rule (`plan == enterprise`), not how many users match it, so FlagCov shows the rule.
+- **Segments never get a guessed percentage.** Their size is measured from the identities Flagsmith has stored (`flagcov segments`) or given by you. Without either, FlagCov shows the rule (`plan == enterprise`) instead of inventing a number.
 - **The headline is the worst case.** "Riskiest flag: 10% of its traffic is untested" is more useful than an average that hides it.
 
 ## Quick start
@@ -183,7 +201,7 @@ FlagCov is built on Flagsmith. Take Flagsmith away and there's nothing to measur
 
 ## Proof it works
 
-- **98 Python tests + 5 JavaScript tests**, run on Python 3.10–3.13 on Linux, plus Windows and macOS, and Node 22 ([CI](.github/workflows/ci.yml)). CI also runs the JS example and one merged Python + JS report.
+- **106 Python tests + 5 JavaScript tests**, run on Python 3.10–3.13 on Linux, plus Windows and macOS, and Node 22 ([CI](.github/workflows/ci.yml)). CI also runs the JS example and one merged Python + JS report.
 - **Real self-hosted Flagsmith in CI** ([workflow](.github/workflows/selfhosted-e2e.yml)): boots the official Docker image, seeds it through the REST API, fetches the live document, runs the demo with **this repo's own GitHub Action**, and asserts that the report found the untested 10% variant, the segment, the missing flag and the stale flag. It also creates 50 identities through the SDK API and checks that `flagcov segments` measures the `enterprise` segment at exactly 4% from the live instance.
 - **A real pull request** with FlagCov's comment on it: see [PR #1](https://github.com/AryanMashalkar/flagcov/pull/1), where the comment is posted by CI from a live self-hosted Flagsmith.
 
@@ -242,7 +260,7 @@ examples/demo_shop the demo: a tiny shop with a hidden bug behind a 10% variant
 examples/js_shop   the same shop in JavaScript, tested with Vitest
 examples/selfhosted official Flagsmith docker-compose + REST seeding script
 docs/              demo GIF, video script, GIF generator
-tests/             98 tests (unit, pytester end-to-end, xdist, live HTTP, fake Admin API)
+tests/             106 tests (unit, pytester end-to-end, xdist, live HTTP, fake Admin API)
 ```
 
 ## Contributing
