@@ -14,6 +14,7 @@ permissions:
   contents: read
   pull-requests: write
   actions: read  # the action compares with the base branch's flagcov-report artifact
+  security-events: write  # FlagCov findings in the Security tab (SARIF)
 
 jobs:
   e2e:
@@ -66,6 +67,7 @@ jobs:
           pytest-args: -p no:cacheprovider
           scan: "."
           segment-shares: segment-shares.json
+          sarif: "true"
         env:
           FLAGCOV_ENV_DOCUMENT: ${{ github.workspace }}/examples/demo_shop/environment.live.json
 
@@ -99,6 +101,38 @@ jobs:
           set -e
           if grep -q 'flag_override("checkout_flow", "express")' test_shop.py; then want=0; else want=2; fi
           test "$code" = "$want" || { echo "ramp exit $code, expected $want"; exit 1; }
+
+      - name: Real-time guard - a teammate ramps the experiment in live Flagsmith
+        run: |
+          set -a; . ./.selfhosted.env; set +a
+          cp -r examples/demo_shop/.flagcov "$RUNNER_TEMP/evals"
+          nohup flagcov watch --evaluations "$RUNNER_TEMP/evals" --port 8787 --poll 15 --log "$RUNNER_TEMP/alerts.jsonl" > "$RUNNER_TEMP/watch.log" 2>&1 &
+          for i in $(seq 1 30); do curl -sf http://localhost:8787/status > /dev/null && break; sleep 1; done
+          cat "$RUNNER_TEMP/watch.log"
+          cid=$(docker compose -f examples/selfhosted/docker-compose.yml ps -q flagsmith)
+          gw=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.Gateway}}{{end}}' "$cid")
+          echo "Flagsmith reaches the runner at $gw"
+          python examples/selfhosted/ramp.py --arm express --percent 50 --webhook "http://$gw:8787/flagsmith-webhook"
+          for i in $(seq 1 90); do grep -q '"alert": true' "$RUNNER_TEMP/alerts.jsonl" 2>/dev/null && break; sleep 1; done
+          echo "--- watcher output"; cat "$RUNNER_TEMP/watch.log"
+          python - <<'PY'
+          import json, os
+          path = os.path.join(os.environ["RUNNER_TEMP"], "alerts.jsonl")
+          alerts = [json.loads(l) for l in open(path)] if os.path.exists(path) else []
+          assert alerts, "flagcov watch raised no alert after the ramp"
+          a = next(x for x in alerts if x["alert"])
+          assert {"flag": "checkout_flow", "arm": "express", "before": 10.0, "after": 50.0, "tested": False} in a["changes"], a
+          print(f"Caught by {a['trigger']} at {a['at']}:")
+          print(a["text"])
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as fh:
+              fence = "`" * 3
+              summary = [
+                  "### Real-time guard",
+                  f"A teammate ramped `express` 10% -> 50% in Flagsmith. `flagcov watch` caught it via **{a['trigger']}**:",
+                  fence, a["text"], fence, "",
+              ]
+              fh.write(chr(10).join(summary))
+          PY
 
       - name: Flagsmith logs on failure
         if: failure()

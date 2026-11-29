@@ -1,0 +1,12 @@
+# Example team rules for FlagCov. Put this file in your repo root as .flagcov.toml
+# (or pass --flagcov-policy / --policy). Any broken rule fails the CI run.
+
+[policy]
+max_untested_traffic = 5            # no flag may send more than 5% of its traffic to untested code
+experiments_must_be_ready = true    # every A/B arm that gets traffic must have been run by a test
+require_kill_switch_tests = ["checkout_flow"]   # we must know the "off" path works during an incident
+fail_on_unknown_flags = true        # code reads a flag that doesn't exist in Flagsmith (typo?)
+fail_on_stale_flags = false         # flags nobody reads: report, but don't block
+
+[policy.flags.dark_mode]
+max_untested_traffic = 100          # cosmetic flag: allowed to be loose

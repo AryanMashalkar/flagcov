@@ -1,0 +1,57 @@
+name: Live dashboard (GitHub Pages)
+
+# Rebuilds the FlagCov dashboard for the demo shop on every push to main and publishes it at
+# https://aryanmashalkar.github.io/flagcov/. The history file is carried over from the
+# previously published site, so the trend chart grows with every run.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: python -m pip install --quiet ".[flagsmith]"
+      - name: Previous history from the live site
+        run: curl -sfL https://aryanmashalkar.github.io/flagcov/history.jsonl -o history.jsonl || touch history.jsonl
+      - name: Run the demo shop's tests with FlagCov (with the example team policy)
+        working-directory: examples/demo_shop
+        run: |
+          python -m pytest -q -p no:cacheprovider --flagcov --flagcov-env environment.json --flagcov-scan . \
+            --flagcov-policy ../policy/.flagcov.toml --flagcov-history ../../history.jsonl || true
+          test -f .flagcov/report.html
+      - name: Assemble the site
+        run: |
+          mkdir -p site
+          cp examples/demo_shop/.flagcov/report.html site/index.html
+          cp examples/demo_shop/.flagcov/{report.json,report.sarif,badge.svg} site/
+          cp history.jsonl site/history.jsonl
+          echo "Runs in history: $(wc -l < site/history.jsonl)"
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

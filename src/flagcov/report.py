@@ -11,7 +11,7 @@ from flagcov.analyze import FlagState, Report, _pct
 TICK, CROSS, DASH = "tested", "NOT TESTED", "-"
 
 
-def write_all(report: Report, out: str | Path, delta: dict | None = None) -> dict[str, Path]:
+def write_all(report: Report, out: str | Path, delta: dict | None = None, violations: list | None = None, history: list | None = None) -> dict[str, Path]:
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     files = {
@@ -19,9 +19,16 @@ def write_all(report: Report, out: str | Path, delta: dict | None = None) -> dic
         "markdown": out / "report.md",
         "badge": out / "badge.svg",
         "stubs": out / "test_flagcov_stubs.py",
+        "html": out / "report.html",
+        "sarif": out / "report.sarif",
     }
     files["json"].write_text(json.dumps(report.to_dict(), indent=2, default=str), encoding="utf-8")
-    files["markdown"].write_text(markdown(report, delta=delta), encoding="utf-8")
+    files["markdown"].write_text(markdown(report, delta=delta, violations=violations), encoding="utf-8")
+    from flagcov.html import dashboard
+    from flagcov.sarif import sarif
+
+    files["html"].write_text(dashboard(report, history, violations), encoding="utf-8")
+    files["sarif"].write_text(json.dumps(sarif(report), indent=2), encoding="utf-8")
     files["badge"].write_text(badge(report), encoding="utf-8")
     files["stubs"].write_text(stubs(report), encoding="utf-8")
     return files
@@ -79,7 +86,7 @@ def terminal(report: Report, show_covered: bool = True) -> str:
 # --------------------------------------------------------------------------- markdown
 
 
-def markdown(report: Report, changed_flags: set[str] | None = None, delta: dict | None = None) -> str:
+def markdown(report: Report, changed_flags: set[str] | None = None, delta: dict | None = None, violations: list | None = None) -> str:
     lines = [
         "## 🚩 FlagCov: feature flag coverage",
         "",
@@ -94,6 +101,10 @@ def markdown(report: Report, changed_flags: set[str] | None = None, delta: dict 
         from flagcov.history import markdown_delta
 
         lines += [markdown_delta(delta)]
+    if violations is not None:
+        from flagcov.policy import markdown as policy_markdown
+
+        lines += [policy_markdown(violations)]
     if changed_flags is not None:
         if changed_flags:
             lines += ["Flags touched by this change: " + ", ".join(f"`{k}`" for k in sorted(changed_flags)), ""]

@@ -26,6 +26,7 @@ def pytest_addoption(parser: pytest.Parser) -> None:
     group.addoption("--flagcov-segment-shares", default=None, help="JSON of segment sizes (from `flagcov segments` or hand-written) to weight segment overrides by real share.")
     group.addoption("--flagcov-baseline", default=None, help="report.json from the base branch: the report shows what changed.")
     group.addoption("--flagcov-history", default=None, help="Append this run's summary to a JSON-lines history file.")
+    group.addoption("--flagcov-policy", default=None, help="Team rules (.flagcov.toml). Default: .flagcov.toml in the rootdir, if present.")
     group.addoption("--flagcov-extra-evaluations", action="append", default=None, help="Extra evaluations (file or dir), e.g. from the JavaScript hook, merged into one report.")
     parser.addini("flagcov_env", "Default environment document for --flagcov", default=None)
     parser.addini("flagcov_scan", "Default source paths to scan for flag keys", type="paths", default=[])
@@ -110,11 +111,24 @@ class FlagCovSession:
             from flagcov.history import append
 
             append(self.report, opt("flagcov_history"))
+        self.violations = None
+        policy_path = opt("flagcov_policy") or (self.config.rootpath / ".flagcov.toml")
+        if opt("flagcov_policy") or Path(policy_path).is_file():
+            from flagcov.policy import check, load
+
+            self.violations = check(self.report, load(policy_path))
+        history_rows = None
+        if opt("flagcov_history"):
+            from flagcov.history import read
+
+            history_rows = read(opt("flagcov_history"))
         from flagcov import report as render
 
-        render.write_all(self.report, out, self.delta)
+        render.write_all(self.report, out, self.delta, self.violations, history_rows)
 
         failed = []
+        if self.violations:
+            failed.append(f"{len(self.violations)} policy rule(s) broken (.flagcov.toml)")
         if opt("flagcov_fail_untested") is not None and self.report.untested_traffic > opt("flagcov_fail_untested"):
             failed.append(f"untested production traffic {self.report.untested_traffic:.1f}% > {opt('flagcov_fail_untested')}%")
         if opt("flagcov_fail_under") is not None and self.report.state_coverage < opt("flagcov_fail_under"):
@@ -144,6 +158,11 @@ class FlagCovSession:
         if delta:
             (c0, c1), (u0, u1) = delta["state_coverage"], delta["untested_traffic"]
             tr.write_line(f"vs baseline: flag states tested {c0:.0f}% -> {c1:.0f}% | untested traffic {u0:.0f}% -> {u1:.0f}%")
+        if getattr(self, "violations", None) is not None:
+            from flagcov.policy import terminal as policy_terminal
+
+            for line in policy_terminal(self.violations).splitlines():
+                tr.write_line(line, red=bool(self.violations))
         for failure in getattr(self, "failures", []):
             tr.write_line(f"FAIL: {failure}", red=True, bold=True)
 

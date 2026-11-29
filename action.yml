@@ -42,6 +42,12 @@ inputs:
   baseline:
     description: '"auto" compares with the latest flagcov-report artifact from the base branch (needs actions read permission), a path to a report.json, or "" to skip'
     default: "auto"
+  policy:
+    description: Team rules file (.flagcov.toml). Empty = use .flagcov.toml in the working directory if present.
+    default: ""
+  sarif:
+    description: Upload findings to GitHub code scanning (Security tab). Needs `security-events write` permission.
+    default: "false"
   github-token:
     description: Token used to comment on the pull request
     default: ${{ github.token }}
@@ -91,6 +97,7 @@ runs:
         if [ -n "${{ inputs.fail-untested }}" ]; then args+=(--flagcov-fail-untested "${{ inputs.fail-untested }}"); fi
         if [ -n "${{ inputs.segment-shares }}" ]; then args+=(--flagcov-segment-shares "${{ inputs.segment-shares }}"); fi
         for p in ${{ inputs.extra-evaluations }}; do args+=(--flagcov-extra-evaluations "$p"); done
+        if [ -n "${{ inputs.policy }}" ]; then args+=(--flagcov-policy "${{ inputs.policy }}"); fi
         set +e
         python -m pytest "${args[@]}" ${{ inputs.pytest-args }}
         echo "exit_code=$?" >> "$GITHUB_OUTPUT"
@@ -145,6 +152,13 @@ runs:
         else
           gh pr comment "$PR" --repo "$REPO" --body-file .flagcov/comment-body.md
         fi
+
+    - name: Upload findings to code scanning
+      if: always() && inputs.sarif == 'true' && hashFiles(format('{0}/.flagcov/report.sarif', inputs.working-directory)) != ''
+      uses: github/codeql-action/upload-sarif@v3
+      with:
+        sarif_file: ${{ inputs.working-directory }}/.flagcov/report.sarif
+        category: flagcov
 
     - name: Upload report
       if: always()

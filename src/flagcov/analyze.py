@@ -104,6 +104,7 @@ class Report:
     unknown_flags: dict[str, list[str]] = field(default_factory=dict)  # read in code, missing in Flagsmith
     unreferenced_flags: list[str] = field(default_factory=list)  # in Flagsmith, never read in code
     records: int = 0
+    references: dict[str, list[str]] = field(default_factory=dict)  # flag -> ["file:line", ...] where code reads it
 
     @property
     def states(self) -> list[FlagState]:
@@ -150,6 +151,7 @@ class Report:
             "never_evaluated": self.never_evaluated,
             "unknown_flags": self.unknown_flags,
             "unreferenced_flags": self.unreferenced_flags,
+            "references": self.references,
             "flags": [
                 {
                     "flag": f.flag,
@@ -387,6 +389,7 @@ def analyze(
 
     report = Report(flags=summaries, environment=str(doc.get("name") or ""), records=len(records))
     if referenced_flags is not None:
+        report.references = dict(referenced_flags)
         known = {f.flag for f in summaries}
         report.unknown_flags = {k: v for k, v in sorted(referenced_flags.items()) if k not in known}
         report.unreferenced_flags = sorted(known - set(referenced_flags))

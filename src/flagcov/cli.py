@@ -62,6 +62,25 @@ def _ramp(args: argparse.Namespace) -> int:
     return 0 if result["safe"] else 2
 
 
+def _watch(args: argparse.Namespace) -> int:  # pragma: no cover - long-running loop, Guard is unit-tested
+    from flagcov.watch import Guard, run
+
+    referenced = None
+    if args.scan:
+        from flagcov.scan import scan_paths
+
+        referenced = scan_paths(args.scan)
+    shares = None
+    if args.segment_shares:
+        from flagcov.segments import load_shares
+
+        shares = load_shares(args.segment_shares)
+    records = Recorder.load_many(args.evaluations or [".flagcov"])
+    guard = Guard(lambda: load_document(args.env, args.key, args.api_url), records, referenced, shares,
+                  notify_url=args.notify_url, log_path=args.log, out=lambda line: print(line, flush=True))
+    return run(guard, args.host, args.port, args.poll, args.secret)
+
+
 def _report(args: argparse.Namespace) -> int:
     doc = load_document(args.env, args.key, args.api_url)
     records = Recorder.load_many(args.evaluations or [".flagcov/evaluations.json"])
@@ -89,23 +108,54 @@ def _report(args: argparse.Namespace) -> int:
 
         append(report, args.history)
 
+    violations = None
+    policy_path = args.policy or (".flagcov.toml" if Path(".flagcov.toml").is_file() else None)
+    if policy_path:
+        from flagcov.policy import check, load
+
+        violations = check(report, load(policy_path))
+    history_rows = None
+    if args.history:
+        from flagcov.history import read
+
+        history_rows = read(args.history)
+
     changed = set(args.only_flags.split(",")) if args.only_flags else None
     if args.diff_base:
         from flagcov.scan import changed_flags
 
         changed = (changed or set()) | changed_flags(args.diff_base)
     if args.out:
-        render.write_all(report, args.out, delta)
+        render.write_all(report, args.out, delta, violations, history_rows)
     if args.format == "md":
-        print(render.markdown(report, changed, delta))
+        print(render.markdown(report, changed, delta, violations))
+    elif args.format == "html":
+        from flagcov.html import dashboard
+
+        print(dashboard(report, history_rows, violations))
+    elif args.format == "sarif":
+        from flagcov.sarif import sarif
+
+        print(json.dumps(sarif(report), indent=2))
     elif args.format == "json":
         print(json.dumps(report.to_dict(), indent=2, default=str))
     elif args.format == "stubs":
         print(render.stubs(report, changed))
     else:
         print(render.terminal(report, show_covered=not args.untested_only))
+        if violations is not None:
+            from flagcov.policy import terminal as policy_terminal
+
+            print()
+            print(policy_terminal(violations))
     if args.fail_untested is not None and report.untested_traffic > args.fail_untested:
         print(f"FAIL: untested production traffic {report.untested_traffic:.1f}% > {args.fail_untested}%", file=sys.stderr)
+        return 2
+    if violations:
+        if args.format not in ("table",):
+            from flagcov.policy import terminal as policy_terminal
+
+            print(policy_terminal(violations), file=sys.stderr)
         return 2
     return 0
 
@@ -171,7 +221,8 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--baseline", help="report.json from the base branch, to show what changed")
     r.add_argument("--history", help="Append this run to a JSON-lines history file")
     r.add_argument("--scan", action="append", help="Source path to scan for flag keys (repeatable)")
-    r.add_argument("--format", choices=["table", "md", "json", "stubs"], default="table")
+    r.add_argument("--format", choices=["table", "md", "json", "stubs", "html", "sarif"], default="table")
+    r.add_argument("--policy", help="Team rules file (default: .flagcov.toml in the current directory, if present)")
     r.add_argument("--only-flags", help="Comma-separated flags to focus on (e.g. flags touched by a PR)")
     r.add_argument("--diff-base", help="Focus on flags touched since this git ref (e.g. origin/main)")
     r.add_argument("--untested-only", action="store_true")
@@ -198,6 +249,16 @@ def main(argv: list[str] | None = None) -> int:
     rp.add_argument("percent", type=float)
     source_args(rp)
     rp.set_defaults(func=_ramp)
+
+    w = sub.add_parser("watch", help="Real-time guard: re-check experiments whenever a flag changes in Flagsmith (webhook or polling)")
+    source_args(w)
+    w.add_argument("--host", default="0.0.0.0")
+    w.add_argument("--port", type=int, default=8787)
+    w.add_argument("--poll", type=float, help="Also re-check every N seconds (for setups without webhooks)")
+    w.add_argument("--notify-url", help="Slack-compatible incoming webhook to post alerts to")
+    w.add_argument("--log", help="Append every change/alert as JSON lines to this file")
+    w.add_argument("--secret", help="Flagsmith webhook secret: reject requests whose X-Flagsmith-Signature doesn't match")
+    w.set_defaults(func=_watch)
 
     f = sub.add_parser("fetch", help="Download the environment document from Flagsmith")
     env_args(f)
